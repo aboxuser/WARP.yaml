@@ -4702,13 +4702,11 @@ function isIpv6Request(request) {
 }
 
 function 生成精简配置(wg) {
-    assertWgPrivateKey(wg);
+    assertWgPrivateKey(wg.privateKey);
     const reserved = wgReserved(wg).join(", ");
     const servers = ["162.159.192.214", "162.159.192.184", "162.159.192.227"];
     const proxies = servers.map((server, i) => `  - name: WARP-${i + 1}
     type: wireguard
-    server: ${server}
-    port: 2408
     ip: 172.16.0.2
     private-key: ${wg.privateKey}
     peers:
@@ -4730,7 +4728,7 @@ ipv6: false
 unified-delay: true
 geox-url:
   geoip: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
-  mmdb: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb"
+  mmdb: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
 geo-auto-update: true
 geo-update-interval: 24
 dns:
