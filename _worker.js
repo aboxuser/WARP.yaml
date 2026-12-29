@@ -4701,55 +4701,6 @@ function isIpv6Request(request) {
     return isIpv6Address(requestClientIp(request));
 }
 
-function 生成精简配置(wg) {
-    assertWgPrivateKey(wg.privateKey);
-    const reserved = wgReserved(wg).join(", ");
-    const servers = ["162.159.192.214", "162.159.192.184", "162.159.192.227"];
-    const proxies = servers.map((server, i) => `  - name: WARP-${i + 1}
-    type: wireguard
-    ip: 172.16.0.2
-    private-key: ${wg.privateKey}
-    peers:
-      - server: ${server}
-        port: 2408
-        public-key: ${wg.serverPublicKey || WG_SERVER_PUBLIC_KEY}
-        reserved: [${reserved}]
-        allowed-ips: ['0.0.0.0/0']
-        persistent-keepalive: 25
-    mtu: 1280
-    udp: true
-    remote-dns-resolve: true
-    dns: [1.1.1.1, 8.8.8.8]`).join("\n");
-    return `mixed-port: 7890
-allow-lan: false
-mode: rule
-log-level: info
-ipv6: false
-unified-delay: true
-geox-url:
-  geoip: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
-  mmdb: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
-geo-auto-update: true
-geo-update-interval: 24
-dns:
-  enable: true
-  ipv6: false
-  nameserver: [1.1.1.1, 8.8.8.8]
-proxies:
-${proxies}
-proxy-groups:
-  - name: WARP优选
-    type: fallback
-    proxies: [WARP-1, WARP-2, WARP-3]
-    url: https://www.gstatic.com/generate_204
-    interval: 300
-    lazy: true
-rules:
-  - GEOIP,CN,DIRECT
-  - MATCH,WARP优选
-`;
-}
-
 async function handleSub(env, url, ua, includeIpv6 = false) {
     if (!env || !env.KV) return subNotFound();
     // 必须先出现非空的 token 参数，才允许读取 KV，避免被爬虫爆破 KV 空间
@@ -4762,16 +4713,13 @@ async function handleSub(env, url, ua, includeIpv6 = false) {
 
     const wg = await kvJson(env, KV_WG);
     const masque = await kvJson(env, KV_MASQUE);
-    const lite = url.searchParams.get("lite") === "1";
-    if (!wg || (!lite && !masque)) return subNotFound();
+    if (!wg || !masque) return subNotFound();
 
     // UA 分流：小火箭返回 wg:// / masque:// 链接的 Base64 列表；其余一律 mihomo YAML
-    const shadowrocket = !lite && isShadowrocketUa(ua);
+    const shadowrocket = isShadowrocketUa(ua);
     let body = "";
     try {
-        if (lite) {
-            body = 生成精简配置(wg);
-        } else if (shadowrocket) {
+        if (shadowrocket) {
             // 小火箭订阅不含落地节点：不请求 VPN Gate、也不读 / 不写 vpngate:pool:v2，
             // 但同样实时拉一次 admin/ips.json 决定节点端点
             const endpoints = await resolveEndpoints(env, ua);
