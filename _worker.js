@@ -1579,22 +1579,22 @@ const MIHOMO_TEMPLATE = `
 #   节点名格式：协议-序号（不含端点，端点见各节点 server/port 字段）
 #   例：AmneziaWG-1 / MASQUE_H2-1 / MASQUE_H3-1（同协议内序号各自从 1 递增）
 #   协议固定三种：AmneziaWG、MASQUE_H2、MASQUE_H3（改标签见 PROTOCOL_* 常量）
-#   分组为「🚀 节点选择」（select）、「⚡ 自动选择」（url-test）、「🏠 落地选择」（select），定义见下方 proxy-groups。
+#   分组为「🚀 选择代理 / ♻ 自动选择 / ✅ 手动选择 / 🗺️ 选择地区 / 🇨🇳 中国 / ❓ 位置待确认 / 🌍 VPN Gate」，定义见下方 proxy-groups。
 #   组名以 emoji 开头便于在客户端里一眼区分用途（组名含 emoji 与空格，YAML 里一律双引号）。
 #   节点名含连字符与下划线（如 MASQUE_H2-1），流式列表里一律保持双引号（生成器已用 JSON.stringify 输出）。
 #
 # 占位符（只有这五个，名字固定，请勿新增第六个；按行替换，注释行不参与替换）：
 #   __PROXIES__     位于 proxies: 之下，独占一行（保留 2 空格缩进）。
 #                   生成时被替换为节点列表项，每项以 "- " 开头、整体缩进 2 空格。
-#   __NODE_NAMES__  位于 proxy-groups 各分组的 proxies: 流式列表内（🚀 节点选择 / ⚡ 自动选择 各出现一次）。
+#   __NODE_NAMES__  位于 proxy-groups 各分组的 proxies: 流式列表内（♻ 自动选择 / ✅ 手动选择 各出现一次）；
+#   __CN_NODE_NAMES__ / __UNKNOWN_NODE_NAMES__ 分别为实测出口中国 / 待确认的节点名列表。
 #                   生成时被替换为 "节点A", "节点B" 形式的逗号分隔带引号列表。
 #   __CHAIN_PROXIES__    位于 proxies: 之下（__PROXIES__ 行之后），独占一行（保留 2 空格缩进）。
 #                   生成时被替换为链式落地节点（socks5 / http / https）列表项；无节点时整行删除。
 #   __VPNGATE_PROXIES__  位于 proxies: 之下（__CHAIN_PROXIES__ 行之后），独占一行（保留 2 空格缩进）。
 #                   生成时被替换为 VPN Gate OpenVPN 落地节点列表项；无可用节点时整行删除。
-#   __LANDING_PROXIES__  位于「🏠 落地选择」分组的 proxies: 行（独占该行的值位置）。
-#                   生成时被替换为 ["🚀 节点选择"] 或 ["🚀 节点选择", 链式节点..., "🇦🇺 澳大利亚-住宅-1", ...]。
-#                   首项固定为「🚀 节点选择」= 不套落地（沿用 🚀 节点选择 的结果）。
+#   __LANDING_PROXIES__  位于「🌍 VPN Gate」分组的 proxies: 行（独占该行的值位置）。
+#                   生成时被替换为 [链式节点..., "🇦🇺 澳大利亚-住宅-1", ...]；无落地节点时回退 ["♻ 自动选择"]。
 #                   链式节点按 KV 数组顺序（默认添加顺序，可在管理面板拖拽调整）排在 VPN Gate 节点之前；
 #                   VPN Gate 成员先排序再添加：国家代码 ASCII 升序 → 住宅优先于机房 → 序号数值升序
 #                   （故 🇯🇵 日本-住宅-2 排在 🇯🇵 日本-住宅-10 前、🇯🇵 日本-住宅-* 全部排在 🇯🇵 日本-机房-* 前）。
@@ -1744,22 +1744,33 @@ proxies:
 #    组名以 emoji 开头便于一眼区分用途；组名含 emoji 与空格，必须双引号（JSON.stringify 风格）。
 # ---------------------------------------------------------------------------
 proxy-groups:
-  # 主选择器：默认跟随「⚡ 自动选择」，也可手选具体节点或 DIRECT
-  - name: "🚀 节点选择"
+  # 总开关：默认自动选择，也可手动选择、按地区选，或选 VPN Gate 落地
+  - name: "🚀 选择代理"
     type: select
-    proxies: ["⚡ 自动选择", __NODE_NAMES__, DIRECT]
-  # 延迟自动测速：全部节点里挑当前最快的
-  - name: "⚡ 自动选择"
+    proxies: ["♻ 自动选择", "✅ 手动选择", "🗺️ 选择地区", "🌍 VPN Gate"]
+  # 延迟自动测速：全部 WARP 节点里挑当前最快的
+  - name: "♻ 自动选择"
     type: url-test
     url: "https://www.gstatic.com/generate_204"
     interval: 150
     tolerance: 50
     proxies: [__NODE_NAMES__]
-  # 住宅落地出口：默认首项（0 号）固定「🚀 节点选择」= 不追加落地（沿用 🚀 节点选择 的结果，保持原行为）；
-  # 其余成员按「国家代码升序 → 住宅优先于机房 → 序号数值升序」排序后再添加（避免多国节点交错）；
-  # 选中任一落地节点即链式：🚀 节点选择（WARP 载体，见节点块的 dialer-proxy）→ VPN Gate OpenVPN 出口
-  # 注意：mihomo 的 openvpn 出站只支持 TCP，VPN Gate 侧也只发 IPv4（节点块里 udp: true 仅为内核 outbound 宣告）
-  - name: "🏠 落地选择"
+  # 手动选择：全部 WARP 节点手动挑
+  - name: "✅ 手动选择"
+    type: select
+    proxies: [__NODE_NAMES__]
+  # 按实测出口地区选；以后有新地区在此加组
+  - name: "🗺️ 选择地区"
+    type: select
+    proxies: ["🇨🇳 中国", "❓ 位置待确认"]
+  - name: "🇨🇳 中国"
+    type: select
+    proxies: [__CN_NODE_NAMES__]
+  - name: "❓ 位置待确认"
+    type: select
+    proxies: [__UNKNOWN_NODE_NAMES__]
+  # VPN Gate 落地节点（链式：先走 ♻ 自动选择 的 WARP，再走落地出口）；无落地节点时回退 ♻ 自动选择
+  - name: "🌍 VPN Gate"
     type: select
     proxies: __LANDING_PROXIES__
 
@@ -1843,11 +1854,11 @@ rules:
   # 国内 IP 直连（no-resolve：不触发额外 DNS 解析）
   - RULE-SET,cn-ip,DIRECT,no-resolve
   # 境外域名走代理（先经「🏠 落地选择」：默认首项 🚀 节点选择 = 不套落地）
-  - RULE-SET,proxy-domain,🏠 落地选择
+  - RULE-SET,proxy-domain,🚀 选择代理
   # geodata 兜底：国内 IP 仍直连
   - GEOIP,CN,DIRECT
   # 其余全部走代理（经「🏠 落地选择」出网）
-  - MATCH,🏠 落地选择
+  - MATCH,🚀 选择代理
 
 `;
 
@@ -2739,9 +2750,22 @@ function renderProxy(protocol, wg, masque, endpoint, name) {
  * @returns {{proxies: string, nodeNames: string[]}}
  *          proxies 首字符为 "\n"；nodeNames 顺序与 proxies 中的节点顺序一致。
  */
+
+/** 2026-12-31 本地实测出口地区映射：key = 协议|入口|端口。订阅生成时无法实测出口，故硬编码；
+ *  未在表中的组合一律归「❓ 位置待确认」，以后新增地区在此加表并在模板加组。 */
+const EXIT_REGION_CN = new Set(["MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|4443", "AmneziaWG|8.35.211.241|4500", "MASQUE_H3|162.159.199.1|8443", "MASQUE_H3|162.159.198.1|8095", "MASQUE_H3|2606:4700:104::1|8443", "MASQUE_H3|2606:4700:103::1|500", "AmneziaWG|8.6.112.44|4500", "MASQUE_H3|162.159.199.2|4500", "AmneziaWG|8.39.214.71|2408", "MASQUE_H3|2606:4700:104::2|443", "MASQUE_H3|2606:4700:104::2|4500", "MASQUE_H3|2606:4700:104::1|4500", "AmneziaWG|8.39.214.71|4500", "MASQUE_H3|162.159.199.2|4443", "AmneziaWG|8.6.112.44|1701", "AmneziaWG|8.39.214.71|1701", "MASQUE_H3|162.159.198.2|8443", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|1701", "MASQUE_H3|162.159.198.2|4443", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|443", "AmneziaWG|8.6.112.44|2408", "MASQUE_H3|162.159.198.2|4500", "MASQUE_H3|162.159.199.2|443", "AmneziaWG|8.39.204.64|1701", "AmneziaWG|8.39.204.64|2408", "AmneziaWG|8.47.69.103|1701", "AmneziaWG|8.35.211.241|500", "AmneziaWG|8.47.69.103|4500", "MASQUE_H3|162.159.199.1|443", "MASQUE_H3|2606:4700:103::2|500", "MASQUE_H2|162.159.199.121|1701", "MASQUE_H3|2606:4700:104::2|1701", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|1701", "MASQUE_H3|2606:4700:103::1|1701", "MASQUE_H3|2606:4700:103::1|443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|4500", "MASQUE_H2|162.159.198.42|500", "AmneziaWG|8.6.112.44|500", "MASQUE_H2|162.159.199.121|8443", "MASQUE_H3|162.159.199.1|500", "MASQUE_H3|162.159.198.1|8443", "MASQUE_H3|2606:4700:104::1|1701", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|500", "MASQUE_H3|162.159.198.1|4500", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|500", "AmneziaWG|8.39.125.7|2408", "MASQUE_H2|162.159.199.121|8095", "MASQUE_H3|162.159.199.1|4443", "MASQUE_H3|162.159.198.1|1701", "MASQUE_H2|162.159.198.42|1701", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|4500", "AmneziaWG|8.35.211.241|1701", "MASQUE_H3|2606:4700:104::1|8095", "MASQUE_H3|162.159.199.2|500", "MASQUE_H3|2606:4700:103::1|8443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|8095", "AmneziaWG|8.39.125.7|4500", "MASQUE_H3|162.159.199.1|1701", "MASQUE_H3|162.159.198.2|1701", "MASQUE_H2|162.159.198.42|8443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|8443", "MASQUE_H3|162.159.198.2|8095", "MASQUE_H2|162.159.198.42|443", "AmneziaWG|8.35.211.241|2408", "MASQUE_H3|162.159.199.1|8095", "MASQUE_H3|162.159.199.1|4500", "MASQUE_H3|2606:4700:104::1|500", "MASQUE_H3|2606:4700:103::2|1701", "MASQUE_H3|162.159.199.2|8443", "MASQUE_H2|162.159.199.121|4443", "MASQUE_H2|162.159.199.121|4500", "MASQUE_H3|162.159.198.2|443", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|4443", "MASQUE_H3|162.159.198.1|4443", "MASQUE_H3|162.159.198.1|443", "MASQUE_H2|162.159.198.42|4500", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|8443", "MASQUE_H2|162.159.199.121|443", "MASQUE_H3|2606:4700:104::2|500", "MASQUE_H3|162.159.198.1|500", "MASQUE_H3|162.159.198.2|500", "MASQUE_H3|162.159.199.2|1701", "MASQUE_H3|2606:4700:104::2|8095", "MASQUE_H3|2606:4700:104::2|4443", "MASQUE_H3|162.159.199.2|8095", "MASQUE_H3|2606:4700:103::2|4500", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|8095", "MASQUE_H2|162.159.198.42|4443", "MASQUE_H2|162.159.199.121|500", "AmneziaWG|188.114.96.152|2408", "MASQUE_H2|162.159.198.42|8095", "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|4500", "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|500", "AmneziaWG|188.114.98.153|2408", "AmneziaWG|188.114.98.153|1701", "AmneziaWG|188.114.99.215|1701", "AmneziaWG|188.114.98.153|4500", "AmneziaWG|162.159.195.246|2408", "AmneziaWG|engage.cloudflareclient.com|4500", "AmneziaWG|188.114.99.215|4500", "AmneziaWG|162.159.192.68|1701", "AmneziaWG|188.114.96.152|500", "AmneziaWG|188.114.99.215|500", "AmneziaWG|188.114.96.152|4500", "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|1701"]);
+const EXIT_REGION_UNKNOWN = new Set(["AmneziaWG|8.39.204.64|4500", "AmneziaWG|8.39.214.71|500"]);
+function exitRegionOf(protocol, endpoint) {
+    const key = `${protocol}|${endpoint.ip}|${endpoint.port}`;
+    if (EXIT_REGION_CN.has(key)) return "cn";
+    return "unknown";
+}
+
 function 生成proxies(wg, masque, endpoints = CFG.endpoints, includeIpv6 = false) {
     const used = new Set();
     const nodeNames = [];
+    const cnNodeNames = [];
+    const unknownNodeNames = [];
     const blocks = [];
 
     for (const protocol of PROTOCOL_ORDER) {
@@ -2750,10 +2774,11 @@ function 生成proxies(wg, masque, endpoints = CFG.endpoints, includeIpv6 = fals
             const baseName = `${protocol}-${index + 1}`;
             const name = uniqueNodeName(used, baseName);
             nodeNames.push(name);
+            (exitRegionOf(protocol, endpoint) === "cn" ? cnNodeNames : unknownNodeNames).push(name);
             blocks.push(renderProxy(protocol, wg, masque, endpoint, name));
         });
     }
-    return { proxies: blocks.join(""), nodeNames };
+    return { proxies: blocks.join(""), nodeNames, cnNodeNames, unknownNodeNames };
 }
 
 /**
@@ -2872,8 +2897,8 @@ function renderLandingProxies(vpnGateNames, chainNames = []) {
         .filter((text) => text !== "")
         .sort(compareVpnGateNames);
     const chain = Array.isArray(chainNames) ? chainNames : [];
-    const items = [JSON.stringify("🚀 节点选择")];
-    const seen = new Set(["🚀 节点选择"]);
+    const items = [];
+    const seen = new Set();
     for (const raw of chain) {
         const text = normalizeVpnGateName(raw);
         if (text === "" || seen.has(text)) continue;
@@ -2885,6 +2910,7 @@ function renderLandingProxies(vpnGateNames, chainNames = []) {
         seen.add(text);
         items.push(JSON.stringify(text));
     }
+    if (!items.length) return `["♻ 自动选择"]`;
     return `[${items.join(", ")}]`;
 }
 
@@ -2933,6 +2959,8 @@ function normalizeProxyBlock(block) {
 function renderMihomoConfig(template, {
     proxies,
     nodeNames,
+    cnNodeNames = [],
+    unknownNodeNames = [],
     vpnGateProxies = "",
     vpnGateNames = [],
     chainProxies = "",
@@ -2940,6 +2968,8 @@ function renderMihomoConfig(template, {
 }) {
     if (!proxies || !proxies.trim()) throw new Error("proxies block is empty");
     const names = renderNodeNames(nodeNames);
+    const cnNames = renderNodeNames(cnNodeNames);
+    const unknownNames = renderNodeNames(unknownNodeNames);
     const landing = renderLandingProxies(vpnGateNames, chainNames);
     const gateBlock = normalizeProxyBlock(vpnGateProxies);
     const chainBlock = normalizeProxyBlock(chainProxies);
@@ -2971,7 +3001,7 @@ function renderMihomoConfig(template, {
             }
             continue;
         }
-        lines.push(line.split("__NODE_NAMES__").join(names).split("__LANDING_PROXIES__").join(landing));
+        lines.push(line.split("__CN_NODE_NAMES__").join(cnNames).split("__UNKNOWN_NODE_NAMES__").join(unknownNames).split("__NODE_NAMES__").join(names).split("__LANDING_PROXIES__").join(landing));
     }
     const out = lines.join("\n");
     const dataLines = out
@@ -3003,7 +3033,7 @@ function renderMihomoConfig(template, {
  * @returns {string} 可被 mihomo 直接加载的完整 YAML（确定性输出，无时间戳）
  */
 function 生成完整配置(wg, masque, vpnGateNodes = [], endpoints = CFG.endpoints, includeIpv6 = false, chainNodes = []) {
-    const { proxies, nodeNames } = 生成proxies(wg, masque, endpoints, includeIpv6);
+    const { proxies, nodeNames, cnNodeNames, unknownNodeNames } = 生成proxies(wg, masque, endpoints, includeIpv6);
     const gate = Array.isArray(vpnGateNodes) ? vpnGateNodes : [];
     // 每个落地节点块自带前导 "\n"；用 "\n" 连接后相邻两块之间恰好是 1 个空行
     const vpnGateProxies = gate.map(renderVpnGateProxy).join("\n");
@@ -3017,6 +3047,8 @@ function 生成完整配置(wg, masque, vpnGateNodes = [], endpoints = CFG.endpo
     return renderMihomoConfig(MIHOMO_TEMPLATE, {
         proxies,
         nodeNames,
+        cnNodeNames,
+        unknownNodeNames,
         vpnGateProxies,
         vpnGateNames,
         chainProxies,
@@ -3251,7 +3283,7 @@ const VPNGATE_MAX_NODES = 24;
 /** 拉取 VPN Gate API 的超时（毫秒）；超时后保留流式读取中已完整收到的 CSV 行。 */
 const VPNGATE_TIMEOUT_MS = 6000;
 /** 落地节点块 dialer-proxy 固定指向的分组（WARP 载体，组名带 emoji）。 */
-const VPNGATE_DIALER_PROXY = "🚀 节点选择";
+const VPNGATE_DIALER_PROXY = "♻ 自动选择";
 /** 落地节点命名的类别后缀：家宽（普通节点，排序靠前）与机房（public-vpn 前缀的节点）。 */
 const VPNGATE_LABEL_HOME = "住宅";
 const VPNGATE_LABEL_IDC = "机房";
@@ -4937,7 +4969,7 @@ async function handleStats(env, method = "GET", ua = "") {
 const CHAIN_PROTOCOLS = ["socks5", "http", "https"];
 const CHAIN_SOURCE_CUSTOM = "custom";
 const CHAIN_SOURCE_CM = "cm";
-const CHAIN_DIALER_PROXY = "🚀 节点选择";
+const CHAIN_DIALER_PROXY = "♻ 自动选择";
 /** 节点名最大长度（防止异常超长名称把订阅撑爆）。 */
 const CHAIN_NAME_MAX_LEN = 120;
 /** 校验 / 连接常量（沿用 demo/check socks5.js 的取值）。 */
@@ -4949,9 +4981,13 @@ const CHAIN_CHECK_TARGET_HOST = "www.iplocate.io";
 const CHAIN_CHECK_TARGET_PORT = 443;
 /** mihomo 内置策略组 / 保留名称（链式节点不得与之重名）。 */
 const CHAIN_RESERVED_NAMES = new Set([
-    "🚀 节点选择",
-    "⚡ 自动选择",
-    "🏠 落地选择",
+    "🚀 选择代理",
+    "♻ 自动选择",
+    "✅ 手动选择",
+    "🗺️ 选择地区",
+    "🇨🇳 中国",
+    "❓ 位置待确认",
+    "🌍 VPN Gate",
     "DIRECT",
     "REJECT",
     "GLOBAL",
