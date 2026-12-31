@@ -2804,20 +2804,6 @@ function renderNodeNames(nodeNames) {
     return names.map((n) => JSON.stringify(String(n))).join(", ");
 }
 
-/**
- * 从落地节点名开头的国旗 emoji（两个区域指示符字母，如 🇯🇵）反解出国家代码（"JP"）。
- * 区域指示符 U+1F1E6..U+1F1FF 依次对应 A..Z；不是两位区域指示符开头（如白旗 🏳️ / 旧命名）返回空串。
- * @param {string} name 节点名
- * @returns {string} 两位大写国家代码或空串
- */
-function vpnGateCountryCodeFromFlag(name) {
-    const chars = Array.from(String(name === null || name === undefined ? "" : name));
-    if (chars.length < 2) return "";
-    const a = chars[0].codePointAt(0);
-    const b = chars[1].codePointAt(0);
-    if (a < 0x1F1E6 || a > 0x1F1FF || b < 0x1F1E6 || b > 0x1F1FF) return "";
-    return String.fromCharCode(65 + (a - 0x1F1E6), 65 + (b - 0x1F1E6));
-}
 /** 落地节点类别在「🏠 落地选择」成员列表里的排序优先级：住宅在前（0），机房在后（1）。 */
 const VPNGATE_SORT_RANK_HOME = 0;
 const VPNGATE_SORT_RANK_IDC = 1;
@@ -3301,11 +3287,6 @@ const VPNGATE_LABEL_IDC = "机房";
  */
 const VPNGATE_NAME_RE = /^VPNGate-[A-Z]{2}-[A-Za-z]+-\d{3}-OpenVPN-NA-NA$/;
 /**
- * 旧命名格式（`JP住宅-1` / `KR机房-2`）：只用于兼容迁移已存在的 KV 库存（v2 键）。
- * 读到旧名节点时 vpnGateStockNodes 会经 nameVpnGateNodes 统一改成新展示名，下游不再产生旧名。
- */
-const VPNGATE_LEGACY_NAME_RE = /^(?:[A-Z0-9]+(?:住宅|机房)-[1-9]\d*|(?:[\u{1F1E6}-\u{1F1FF}]{2}|🏳️) .+-(?:住宅|机房)-[1-9]\d*)$/u;
-/**
  * 国家代码别名：上游偶尔用非 ISO 写法时映射到 ISO 3166-1 alpha-2，保证国旗 emoji 与中文名正确。
  */
 const VPNGATE_COUNTRY_CODE_ALIASES = Object.freeze({ UK: "GB" });
@@ -3655,36 +3636,7 @@ function selectVpnGateNodes(nodes, max) {
     return picked;
 }
 
-/**
- * 把两位 ISO 国家/地区代码转成国旗 emoji（区域指示符字母）：JP → 🇯🇵。
- * 仅接受两位大写字母，其它输入返回白旗 🏳️（不伪造不存在的国旗）。
- * @param {string} countryCode 两位大写国家代码
- * @returns {string}
- */
-function vpnGateFlagEmoji(countryCode) {
-    const cc = String(countryCode === null || countryCode === undefined ? "" : countryCode).toUpperCase();
-    if (!/^[A-Z]{2}$/.test(cc)) return "🏳️";
-    return String.fromCodePoint(
-        0x1F1E6 + cc.charCodeAt(0) - 65,
-        0x1F1E6 + cc.charCodeAt(1) - 65,
-    );
-}
 
-/** Intl.DisplayNames("zh-Hans", {type:"region"}) 惰性实例：undefined=未初始化，null=环境不可用。 */
-let vpnGateRegionDisplayNames;
-/**
- * 取懒加载的中文地区名显示器；运行环境不支持 Intl.DisplayNames 时返回 null（调用方回退英文名/代码）。
- * @returns {Intl.DisplayNames|null}
- */
-function vpnGateRegionNames() {
-    if (vpnGateRegionDisplayNames !== undefined) return vpnGateRegionDisplayNames;
-    try {
-        vpnGateRegionDisplayNames = new Intl.DisplayNames(["zh-Hans"], { type: "region" });
-    } catch {
-        vpnGateRegionDisplayNames = null;
-    }
-    return vpnGateRegionDisplayNames;
-}
 
 /**
  * 归一国家代码：大写、只留 [A-Z0-9]、为空用 "XX"，再应用别名映射（如 UK → GB）。
@@ -3696,36 +3648,6 @@ function normalizeVpnGateCountryCode(raw) {
     return VPNGATE_COUNTRY_CODE_ALIASES[cc] || cc;
 }
 
-/**
- * 解析节点的展示用国家信息：国旗 emoji + 中文国家名（无任何特殊地区名覆盖）。
- * 规则：
- *   1) 两位字母代码交给 Intl.DisplayNames("zh-Hans") 翻译；返回值等于代码本身或「未知地区」视为不认识；
- *   2) 不认识 / 非两位代码 / Intl 不可用：白旗 🏳️ + 上游 CountryLong（没有则用国家代码），避免出现伪国旗；
- *      `countryLong` 内部的换行 / 行分隔符（`\r`、`\n`、U+2028、U+2029）会先折叠为空格再去除首尾空白。
- * @param {string} cc 已归一的国家代码
- * @param {unknown} countryLong 上游 CountryLong 原文（可空）
- * @returns {{cc: string, flag: string, name: string}}
- */
-function resolveVpnGateCountry(cc, countryLong) {
-    const longName = String(countryLong === null || countryLong === undefined ? "" : countryLong)
-        .replace(/[\r\n\u2028\u2029]+/g, " ")
-        .trim();
-    if (/^[A-Z]{2}$/.test(cc)) {
-        let localized = "";
-        const display = vpnGateRegionNames();
-        if (display) {
-            try {
-                localized = String(display.of(cc) || "").trim();
-            } catch {
-                localized = "";
-            }
-        }
-        if (localized && localized !== cc && localized !== "未知地区") {
-            return { cc, flag: vpnGateFlagEmoji(cc), name: localized };
-        }
-    }
-    return { cc, flag: "🏳️", name: longName || cc };
-}
 
 /**
  * 取节点所属国家代码：优先节点上的 countryShort 字段；缺失（旧库存 / 手工构造）时从名字兜底：
@@ -3741,10 +3663,6 @@ function vpnGateNodeCountryCode(node) {
     const name = node && typeof node.name === "string" ? node.name : "";
     const current = /^VPNGate-([A-Z]{2})-/.exec(name);
     if (current) return normalizeVpnGateCountryCode(current[1]);
-    const legacy = /^([A-Z0-9]+)(?:住宅|机房)-[1-9]\d*$/.exec(name);
-    if (legacy) return normalizeVpnGateCountryCode(legacy[1]);
-    const fromFlag = vpnGateCountryCodeFromFlag(name);
-    if (fromFlag) return normalizeVpnGateCountryCode(fromFlag);
     return "XX";
 }
 
@@ -3756,9 +3674,7 @@ function vpnGateNodeCountryCode(node) {
 function vpnGateNodeLabel(node) {
     if (node && node.classRank === 1) return VPNGATE_LABEL_IDC;
     if (node && node.classRank === 0) return VPNGATE_LABEL_HOME;
-    const name = node && typeof node.name === "string" ? node.name : "";
-    const suffix = /-(住宅|机房)-[1-9]\d*$/.exec(name) || /(住宅|机房)-[1-9]\d*$/.exec(name);
-    return suffix && suffix[1] === VPNGATE_LABEL_IDC ? VPNGATE_LABEL_IDC : VPNGATE_LABEL_HOME;
+    return VPNGATE_LABEL_HOME;
 }
 
 /**
@@ -3789,7 +3705,7 @@ function nameVpnGateNodes(nodes) {
 /**
  * 从 VPN Gate API 的 CSV 正文构建落地节点池（解析 → 过滤 → 去重 → 排序 → 选点 → 命名）。
  * 过滤条件：.ovpn 可解码、TCP、remote 合法、内联 ca/cert/key 齐全；
- * 按 `host|port` 去重（保留 CSV 中先出现的）；最多保留 VPNGATE_MAX_NODES 个。
+ * 按 `host|port|openvpn` 去重（保留 CSV 中先出现的）；最多保留 VPNGATE_MAX_NODES 个。
  * @param {string} csvText HTTP 响应正文
  * @returns {object[]} 带 name 的落地节点数组（可能为空）
  */
@@ -3802,7 +3718,7 @@ function buildVpnGatePool(csvText) {
         if (!profileText) continue;
         const parsed = parseOpenVpnProfile(profileText);
         if (!parsed) continue;
-        const key = `${parsed.host}|${parsed.port}`;
+        const key = `${parsed.host}|${parsed.port}|openvpn`;
         if (seen.has(key)) continue;
         seen.add(key);
 
@@ -3835,8 +3751,7 @@ function buildVpnGatePool(csvText) {
 function isValidVpnGateNode(node) {
     if (!node || typeof node !== "object") return false; const rec = /** @type {Record<string, any>} */ (node); // 仅类型层面收窄为可索引对象，运行时判定不变
     if (typeof rec.name !== "string" || !rec.name) return false;
-    // 当前展示命名（带空格）或旧版纯代码命名（迁移兼容），两者都不匹配才丢弃
-    if (!VPNGATE_NAME_RE.test(rec.name) && !VPNGATE_LEGACY_NAME_RE.test(rec.name)) return false;
+    if (!VPNGATE_NAME_RE.test(rec.name)) return false;
     if (typeof rec.host !== "string" || !rec.host) return false;
     if (!Number.isInteger(rec.port) || rec.port < PORT_MIN || rec.port > PORT_MAX) return false;
     for (const field of ["ca", "cert", "key"]) {
@@ -3958,7 +3873,7 @@ async function fetchVpnGateCsv() {
 }
 
 /**
- * 防御性归一：只留通过 isValidVpnGateNode 的节点，再按 `host|port` 去重（保留先出现）
+ * 防御性归一：只留通过 isValidVpnGateNode 的节点，再按 `host|port|openvpn` 去重（保留先出现）
  * 与 `name` 去重（保留先出现）。上游产出的数组本来就是合法且唯一的，这里主要挡 KV 脏数据。
  * @param {unknown} nodes 待归一的节点列表（KV 里的 nodes 可能不是数组）
  * @returns {object[]} 归一后的新数组（不改原对象）
@@ -3970,7 +3885,7 @@ function normalizeVpnGateNodes(nodes) {
     const out = [];
     for (const node of nodes) {
         if (!isValidVpnGateNode(node)) continue;
-        const endpoint = `${node.host}|${node.port}`;
+        const endpoint = `${node.host}|${node.port}|openvpn`;
         if (seenEndpoint.has(endpoint) || seenName.has(node.name)) continue;
         seenEndpoint.add(endpoint);
         seenName.add(node.name);
@@ -3997,7 +3912,7 @@ function vpnGateStockNodes(cached) {
 
 /**
  * 把覆盖前的 KV 库存与本次上游最新版合并成响应用的落地节点列表：
- *   - 先按顺序纳入库存节点（`host|port` 去重，同端点只留先出现的那条），位置即库存顺序；
+ *   - 先按顺序纳入库存节点（`host|port|openvpn` 去重，同端点只留先出现的那条），位置即库存顺序；
  *   - 再遍历最新版：端点已存在 → 在原位置用最新版节点替换（保留位置、数据取新）；
  *     端点不存在 → 追加到末尾；
  *   - 最后统一走 nameVpnGateNodes 重新编号（按 `展示前缀(国旗 + 空格 + 中文名)|类别` 从 1 递增），
@@ -4009,15 +3924,15 @@ function vpnGateStockNodes(cached) {
  */
 function mergeVpnGatePools(stock, fresh) {
     const merged = [];
-    const indexOf = new Map();   // `host|port` -> merged 中的下标
+    const indexOf = new Map();   // `host|port|openvpn` -> merged 中的下标
     for (const node of normalizeVpnGateNodes(stock)) {
-        const key = `${node.host}|${node.port}`;
+        const key = `${node.host}|${node.port}|openvpn`;
         if (indexOf.has(key)) continue;
         indexOf.set(key, merged.length);
         merged.push(node);
     }
     for (const node of normalizeVpnGateNodes(fresh)) {
-        const key = `${node.host}|${node.port}`;
+        const key = `${node.host}|${node.port}|openvpn`;
         const at = indexOf.get(key);
         if (at !== undefined) {
             merged[at] = node;   // 同端点：原位置替换为最新版数据
