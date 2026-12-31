@@ -1576,12 +1576,13 @@ const MIHOMO_TEMPLATE = `
 #   ips.json 同名协议块实时覆盖，拉取失败 / 结构非法一律回退内置 CFG.endpoints）：
 #   端点按协议区分 IP 与端口并交叉展开（IP 外层、端口内层；ips 里自带合法端口的条目
 #   只生成 1 个该端口节点、不与 ports 交叉），序号按协议各自从 1 递增
-#   节点名格式：协议-序号（不含端点，端点见各节点 server/port 字段）
-#   例：AmneziaWG-1 / MASQUE_H2-1 / MASQUE_H3-1（同协议内序号各自从 1 递增）
-#   协议固定三种：AmneziaWG、MASQUE_H2、MASQUE_H3（改标签见 PROTOCOL_* 常量）
+#   节点名格式：国家码-城市-序列号-协议-速度-延迟（策略组通用规则，2026-12-31 起）
+#   例：CN-Zhengzhou-001-MASQUE-NA-NA / CN-Shanghai-001-WireGuard-NA-NA / XX-Unknown-001-WireGuard-NA-NA
+#   国家码/城市取实测出口（硬编码映射 EXIT_CITY_MAP）；序列号在同一国家-城市-协议内三位补零编号；
+#   协议段 MASQUE（H2/H3 不区分）/ WireGuard（AmneziaWG）；速度/延迟无实测数据写 NA-NA。
 #   分组为「🚀 选择代理 / ♻ 自动选择 / ✅ 手动选择 / 🗺️ 选择地区 / 🇨🇳 中国 / ❓ 位置待确认 / 🌍 VPN Gate」，定义见下方 proxy-groups。
 #   组名以 emoji 开头便于在客户端里一眼区分用途（组名含 emoji 与空格，YAML 里一律双引号）。
-#   节点名含连字符与下划线（如 MASQUE_H2-1），流式列表里一律保持双引号（生成器已用 JSON.stringify 输出）。
+#   节点名含连字符（如 CN-Zhengzhou-001-MASQUE-NA-NA），流式列表里一律保持双引号（生成器已用 JSON.stringify 输出）。
 #
 # 占位符（只有这五个，名字固定，请勿新增第六个；按行替换，注释行不参与替换）：
 #   __PROXIES__     位于 proxies: 之下，独占一行（保留 2 空格缩进）。
@@ -1594,10 +1595,9 @@ const MIHOMO_TEMPLATE = `
 #   __VPNGATE_PROXIES__  位于 proxies: 之下（__CHAIN_PROXIES__ 行之后），独占一行（保留 2 空格缩进）。
 #                   生成时被替换为 VPN Gate OpenVPN 落地节点列表项；无可用节点时整行删除。
 #   __LANDING_PROXIES__  位于「🌍 VPN Gate」分组的 proxies: 行（独占该行的值位置）。
-#                   生成时被替换为 [链式节点..., "🇦🇺 澳大利亚-住宅-1", ...]；无落地节点时回退 ["♻ 自动选择"]。
+#                   生成时被替换为 [链式节点..., "VPNGate-AU-Unknown-001-OpenVPN-NA-NA", ...]；无落地节点时回退 ["♻ 自动选择"]。
 #                   链式节点按 KV 数组顺序（默认添加顺序，可在管理面板拖拽调整）排在 VPN Gate 节点之前；
-#                   VPN Gate 成员先排序再添加：国家代码 ASCII 升序 → 住宅优先于机房 → 序号数值升序
-#                   （故 🇯🇵 日本-住宅-2 排在 🇯🇵 日本-住宅-10 前、🇯🇵 日本-住宅-* 全部排在 🇯🇵 日本-机房-* 前）。
+#                   VPN Gate 成员先排序再添加：国家代码 ASCII 升序 → 序号数值升序（XX 排最后）。
 #                   排序只作用于 VPN Gate 部分，proxies: 里的节点定义顺序不变。
 #
 # 校验（生成后必做，替换后的成品文件）：
@@ -2751,28 +2751,40 @@ function renderProxy(protocol, wg, masque, endpoint, name) {
  *          proxies 首字符为 "\n"；nodeNames 顺序与 proxies 中的节点顺序一致。
  */
 
-/** 2026-12-31 本地实测出口地区映射：key = 协议|入口|端口。订阅生成时无法实测出口，故硬编码；
- *  未在表中的组合一律归「❓ 位置待确认」，以后新增地区在此加表并在模板加组。 */
-const EXIT_REGION_CN = new Set(["MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|4443", "AmneziaWG|8.35.211.241|4500", "MASQUE_H3|162.159.199.1|8443", "MASQUE_H3|162.159.198.1|8095", "MASQUE_H3|2606:4700:104::1|8443", "MASQUE_H3|2606:4700:103::1|500", "AmneziaWG|8.6.112.44|4500", "MASQUE_H3|162.159.199.2|4500", "AmneziaWG|8.39.214.71|2408", "MASQUE_H3|2606:4700:104::2|443", "MASQUE_H3|2606:4700:104::2|4500", "MASQUE_H3|2606:4700:104::1|4500", "AmneziaWG|8.39.214.71|4500", "MASQUE_H3|162.159.199.2|4443", "AmneziaWG|8.6.112.44|1701", "AmneziaWG|8.39.214.71|1701", "MASQUE_H3|162.159.198.2|8443", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|1701", "MASQUE_H3|162.159.198.2|4443", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|443", "AmneziaWG|8.6.112.44|2408", "MASQUE_H3|162.159.198.2|4500", "MASQUE_H3|162.159.199.2|443", "AmneziaWG|8.39.204.64|1701", "AmneziaWG|8.39.204.64|2408", "AmneziaWG|8.47.69.103|1701", "AmneziaWG|8.35.211.241|500", "AmneziaWG|8.47.69.103|4500", "MASQUE_H3|162.159.199.1|443", "MASQUE_H3|2606:4700:103::2|500", "MASQUE_H2|162.159.199.121|1701", "MASQUE_H3|2606:4700:104::2|1701", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|1701", "MASQUE_H3|2606:4700:103::1|1701", "MASQUE_H3|2606:4700:103::1|443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|4500", "MASQUE_H2|162.159.198.42|500", "AmneziaWG|8.6.112.44|500", "MASQUE_H2|162.159.199.121|8443", "MASQUE_H3|162.159.199.1|500", "MASQUE_H3|162.159.198.1|8443", "MASQUE_H3|2606:4700:104::1|1701", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|500", "MASQUE_H3|162.159.198.1|4500", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|500", "AmneziaWG|8.39.125.7|2408", "MASQUE_H2|162.159.199.121|8095", "MASQUE_H3|162.159.199.1|4443", "MASQUE_H3|162.159.198.1|1701", "MASQUE_H2|162.159.198.42|1701", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|4500", "AmneziaWG|8.35.211.241|1701", "MASQUE_H3|2606:4700:104::1|8095", "MASQUE_H3|162.159.199.2|500", "MASQUE_H3|2606:4700:103::1|8443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|8095", "AmneziaWG|8.39.125.7|4500", "MASQUE_H3|162.159.199.1|1701", "MASQUE_H3|162.159.198.2|1701", "MASQUE_H2|162.159.198.42|8443", "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|8443", "MASQUE_H3|162.159.198.2|8095", "MASQUE_H2|162.159.198.42|443", "AmneziaWG|8.35.211.241|2408", "MASQUE_H3|162.159.199.1|8095", "MASQUE_H3|162.159.199.1|4500", "MASQUE_H3|2606:4700:104::1|500", "MASQUE_H3|2606:4700:103::2|1701", "MASQUE_H3|162.159.199.2|8443", "MASQUE_H2|162.159.199.121|4443", "MASQUE_H2|162.159.199.121|4500", "MASQUE_H3|162.159.198.2|443", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|4443", "MASQUE_H3|162.159.198.1|4443", "MASQUE_H3|162.159.198.1|443", "MASQUE_H2|162.159.198.42|4500", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|8443", "MASQUE_H2|162.159.199.121|443", "MASQUE_H3|2606:4700:104::2|500", "MASQUE_H3|162.159.198.1|500", "MASQUE_H3|162.159.198.2|500", "MASQUE_H3|162.159.199.2|1701", "MASQUE_H3|2606:4700:104::2|8095", "MASQUE_H3|2606:4700:104::2|4443", "MASQUE_H3|162.159.199.2|8095", "MASQUE_H3|2606:4700:103::2|4500", "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|8095", "MASQUE_H2|162.159.198.42|4443", "MASQUE_H2|162.159.199.121|500", "AmneziaWG|188.114.96.152|2408", "MASQUE_H2|162.159.198.42|8095", "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|4500", "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|500", "AmneziaWG|188.114.98.153|2408", "AmneziaWG|188.114.98.153|1701", "AmneziaWG|188.114.99.215|1701", "AmneziaWG|188.114.98.153|4500", "AmneziaWG|162.159.195.246|2408", "AmneziaWG|engage.cloudflareclient.com|4500", "AmneziaWG|188.114.99.215|4500", "AmneziaWG|162.159.192.68|1701", "AmneziaWG|188.114.96.152|500", "AmneziaWG|188.114.99.215|500", "AmneziaWG|188.114.96.152|4500", "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|1701"]);
-const EXIT_REGION_UNKNOWN = new Set(["AmneziaWG|8.39.204.64|4500", "AmneziaWG|8.39.214.71|500"]);
+/** 2026-12-31 本地实测出口映射：key = 协议|入口|端口，value = [国家码, 城市]。
+ *  订阅生成时无法实测出口，故硬编码（数据来自委员长本地检测的筛选文件）；
+ *  未在表中的组合一律 XX-Unknown 并归「❓ 位置待确认」，以后新增地区在此加表并在模板加组。 */
+const EXIT_CITY_MAP = {"AmneziaWG|162.159.192.68|1701": ["CN", "Zhengzhou"], "AmneziaWG|162.159.195.246|2408": ["CN", "Zhengzhou"], "AmneziaWG|188.114.96.152|2408": ["CN", "Zhengzhou"], "AmneziaWG|188.114.96.152|4500": ["CN", "Zhengzhou"], "AmneziaWG|188.114.96.152|500": ["CN", "Zhengzhou"], "AmneziaWG|188.114.98.153|1701": ["CN", "Zhengzhou"], "AmneziaWG|188.114.98.153|2408": ["CN", "Zhengzhou"], "AmneziaWG|188.114.98.153|4500": ["CN", "Zhengzhou"], "AmneziaWG|188.114.99.215|1701": ["CN", "Zhengzhou"], "AmneziaWG|188.114.99.215|4500": ["CN", "Zhengzhou"], "AmneziaWG|188.114.99.215|500": ["CN", "Zhengzhou"], "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|1701": ["CN", "Shanghai"], "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|4500": ["CN", "Zhengzhou"], "AmneziaWG|2606:4700:d1:b67c:f14a:5edd:788b:58b1|500": ["CN", "Zhengzhou"], "AmneziaWG|8.35.211.241|1701": ["CN", "Zhengzhou"], "AmneziaWG|8.35.211.241|2408": ["CN", "Shanghai"], "AmneziaWG|8.35.211.241|4500": ["CN", "Zhengzhou"], "AmneziaWG|8.35.211.241|500": ["CN", "Zhengzhou"], "AmneziaWG|8.39.125.7|2408": ["CN", "Zhengzhou"], "AmneziaWG|8.39.125.7|4500": ["CN", "Zhengzhou"], "AmneziaWG|8.39.204.64|1701": ["CN", "Shanghai"], "AmneziaWG|8.39.204.64|2408": ["CN", "Zhengzhou"], "AmneziaWG|8.39.204.64|4500": ["XX", "Unknown"], "AmneziaWG|8.39.214.71|1701": ["CN", "Zhengzhou"], "AmneziaWG|8.39.214.71|2408": ["CN", "Zhengzhou"], "AmneziaWG|8.39.214.71|4500": ["CN", "Zhengzhou"], "AmneziaWG|8.39.214.71|500": ["XX", "Unknown"], "AmneziaWG|8.47.69.103|1701": ["CN", "Zhengzhou"], "AmneziaWG|8.47.69.103|4500": ["CN", "Zhengzhou"], "AmneziaWG|8.6.112.44|1701": ["CN", "Zhengzhou"], "AmneziaWG|8.6.112.44|2408": ["CN", "Zhengzhou"], "AmneziaWG|8.6.112.44|4500": ["CN", "Zhengzhou"], "AmneziaWG|8.6.112.44|500": ["CN", "Zhengzhou"], "AmneziaWG|engage.cloudflareclient.com|4500": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.198.42|1701": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.198.42|443": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.198.42|4443": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.198.42|4500": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.198.42|500": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.198.42|8095": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.198.42|8443": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.199.121|1701": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.199.121|443": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.199.121|4443": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.199.121|4500": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.199.121|500": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.199.121|8095": ["CN", "Zhengzhou"], "MASQUE_H2|162.159.199.121|8443": ["CN", "Zhengzhou"], "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|1701": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|443": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|4443": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|4500": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|500": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|8095": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:103:fdc4:43c6:1fec:404a:e0c9|8443": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|1701": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|443": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|4443": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|4500": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|500": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|8095": ["CN", "Shanghai"], "MASQUE_H2|2606:4700:104:35ff:8a3a:6d22:c1d6:d517|8443": ["CN", "Shanghai"], "MASQUE_H3|162.159.198.1|1701": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.1|443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.1|4443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.1|4500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.1|500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.1|8095": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.1|8443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.2|1701": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.2|443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.2|4443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.2|4500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.2|500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.2|8095": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.198.2|8443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.1|1701": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.1|443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.1|4443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.1|4500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.1|500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.1|8095": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.1|8443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.2|1701": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.2|443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.2|4443": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.2|4500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.2|500": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.2|8095": ["CN", "Zhengzhou"], "MASQUE_H3|162.159.199.2|8443": ["CN", "Zhengzhou"], "MASQUE_H3|2606:4700:103::1|1701": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:103::1|443": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:103::1|500": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:103::1|8443": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:103::2|1701": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:103::2|4500": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:103::2|500": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::1|1701": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::1|4500": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::1|500": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::1|8095": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::1|8443": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::2|1701": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::2|443": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::2|4443": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::2|4500": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::2|500": ["CN", "Shanghai"], "MASQUE_H3|2606:4700:104::2|8095": ["CN", "Shanghai"]};
+function exitCityOf(protocol, endpoint) {
+    return EXIT_CITY_MAP[`${protocol}|${endpoint.ip}|${endpoint.port}`] || ["XX", "Unknown"];
+}
 function exitRegionOf(protocol, endpoint) {
-    const key = `${protocol}|${endpoint.ip}|${endpoint.port}`;
-    if (EXIT_REGION_CN.has(key)) return "cn";
-    return "unknown";
+    return exitCityOf(protocol, endpoint)[0] === "CN" ? "cn" : "unknown";
+}
+/** 节点命名（策略组通用规则）：国家码-城市-序列号-协议-速度-延迟。
+ *  序列号在同一国家-城市-协议内三位补零编号（counters 跨协议循环共享，MASQUE H2/H3 同计）；
+ *  协议段 AmneziaWG 写 WireGuard，MASQUE_H2/H3 写 MASQUE；速度/延迟无实测数据写 NA-NA。 */
+function warpNodeName(protocol, endpoint, counters) {
+    const [cc, city] = exitCityOf(protocol, endpoint);
+    const label = protocol === PROTOCOL_AWG ? "WireGuard" : "MASQUE";
+    const key = `${cc}|${city}|${label}`;
+    const index = (counters.get(key) || 0) + 1;
+    counters.set(key, index);
+    return `${cc}-${city}-${String(index).padStart(3, "0")}-${label}-NA-NA`;
 }
 
 function 生成proxies(wg, masque, endpoints = CFG.endpoints, includeIpv6 = false) {
     const used = new Set();
+    const counters = new Map();
     const nodeNames = [];
     const cnNodeNames = [];
     const unknownNodeNames = [];
     const blocks = [];
 
     for (const protocol of PROTOCOL_ORDER) {
-        // 每协议独立展开（序号各自从 1 起）；IPv6 来源时同协议 IPv4 在前、IPv6 补充节点在后，序号连续
-        expandEndpoints(protocol, masque, endpoints, includeIpv6).forEach((endpoint, index) => {
-            const baseName = `${protocol}-${index + 1}`;
-            const name = uniqueNodeName(used, baseName);
+        // 每协议独立展开；命名按国家-城市-协议编号（counters 跨协议共享）；IPv6 来源时同协议 IPv4 在前、IPv6 补充节点在后
+        expandEndpoints(protocol, masque, endpoints, includeIpv6).forEach((endpoint) => {
+            const name = uniqueNodeName(used, warpNodeName(protocol, endpoint, counters));
             nodeNames.push(name);
             (exitRegionOf(protocol, endpoint) === "cn" ? cnNodeNames : unknownNodeNames).push(name);
             blocks.push(renderProxy(protocol, wg, masque, endpoint, name));
@@ -2832,18 +2844,12 @@ function normalizeVpnGateName(name) {
  */
 function vpnGateSortKey(name) {
     const text = normalizeVpnGateName(name);
-    if (!VPNGATE_NAME_RE.test(text)) return null;
-    const suffix = /-(住宅|机房)-([1-9]\d*)$/.exec(text);
-    if (suffix === null) return null;
-    let cc = vpnGateCountryCodeFromFlag(text);
-    if (!cc) {
-        if (!text.startsWith("🏳️")) return null;
-        cc = "ZZZ";
-    }
+    const m = /^VPNGate-([A-Z]{2})-[A-Za-z]+-(\d{3})-OpenVPN-NA-NA$/.exec(text);
+    if (!m) return null;
     return {
-        cc,
-        rank: suffix[1] === VPNGATE_LABEL_HOME ? VPNGATE_SORT_RANK_HOME : VPNGATE_SORT_RANK_IDC,
-        index: Number(suffix[2]),
+        cc: m[1] === "XX" ? "ZZZ" : m[1],
+        rank: VPNGATE_SORT_RANK_HOME,
+        index: Number(m[2]),
     };
 }
 
@@ -3214,11 +3220,12 @@ function shadowrocketMasqueLink(dev, endpoint, name, network) {
  */
 function 生成Shadowrocket链接(wg, masque, endpoints = CFG.endpoints, includeIpv6 = false) {
     const used = new Set();
+    const counters = new Map();
     const links = [];
 
     for (const protocol of PROTOCOL_ORDER) {
-        expandEndpoints(protocol, masque, endpoints, includeIpv6).forEach((endpoint, index) => {
-            const name = uniqueNodeName(used, `${protocol}-${index + 1}`);
+        expandEndpoints(protocol, masque, endpoints, includeIpv6).forEach((endpoint) => {
+            const name = uniqueNodeName(used, warpNodeName(protocol, endpoint, counters));
             if (protocol === PROTOCOL_AWG) {
                 links.push(shadowrocketWgLink(wg, endpoint, name));
             } else {
@@ -3292,12 +3299,12 @@ const VPNGATE_LABEL_IDC = "机房";
  * 形如 `🇯🇵 日本-住宅-1`、`🇯🇵 日本-机房-2`：国旗 emoji（两位区域指示符或白旗 🏳️）+ 一个空格 +
  * 非空国家名 + `-(住宅|机房)-` + 从 1 递增的序号（无前导零）。
  */
-const VPNGATE_NAME_RE = /^(?:[\u{1F1E6}-\u{1F1FF}]{2}|🏳️) .+-(?:住宅|机房)-[1-9]\d*$/u;
+const VPNGATE_NAME_RE = /^VPNGate-[A-Z]{2}-[A-Za-z]+-\d{3}-OpenVPN-NA-NA$/;
 /**
  * 旧命名格式（`JP住宅-1` / `KR机房-2`）：只用于兼容迁移已存在的 KV 库存（v2 键）。
  * 读到旧名节点时 vpnGateStockNodes 会经 nameVpnGateNodes 统一改成新展示名，下游不再产生旧名。
  */
-const VPNGATE_LEGACY_NAME_RE = /^[A-Z0-9]+(?:住宅|机房)-[1-9]\d*$/;
+const VPNGATE_LEGACY_NAME_RE = /^(?:[A-Z0-9]+(?:住宅|机房)-[1-9]\d*|(?:[\u{1F1E6}-\u{1F1FF}]{2}|🏳️) .+-(?:住宅|机房)-[1-9]\d*)$/u;
 /**
  * 国家代码别名：上游偶尔用非 ISO 写法时映射到 ISO 3166-1 alpha-2，保证国旗 emoji 与中文名正确。
  */
@@ -3732,6 +3739,8 @@ function vpnGateNodeCountryCode(node) {
         return normalizeVpnGateCountryCode(rawShort);
     }
     const name = node && typeof node.name === "string" ? node.name : "";
+    const current = /^VPNGate-([A-Z]{2})-/.exec(name);
+    if (current) return normalizeVpnGateCountryCode(current[1]);
     const legacy = /^([A-Z0-9]+)(?:住宅|机房)-[1-9]\d*$/.exec(name);
     if (legacy) return normalizeVpnGateCountryCode(legacy[1]);
     const fromFlag = vpnGateCountryCodeFromFlag(name);
@@ -3765,14 +3774,15 @@ function vpnGateNodeLabel(node) {
 function nameVpnGateNodes(nodes) {
     const counters = new Map();
     return (Array.isArray(nodes) ? nodes : []).map((node) => {
-        const cc = vpnGateNodeCountryCode(node);
-        const country = resolveVpnGateCountry(cc, node && node.countryLong);
-        const label = vpnGateNodeLabel(node);
-        const prefix = `${country.flag} ${country.name}`;
-        const key = `${prefix}|${label}`;
+        let cc = vpnGateNodeCountryCode(node);
+        if (!/^[A-Z]{2}$/.test(cc)) cc = "XX";
+        // 上游 CSV 无城市字段；节点带 city 时清洗成英文城市名，拿不到写 Unknown
+        const rawCity = node && typeof node.city === "string" ? node.city.replace(/[^A-Za-z]/g, "") : "";
+        const city = rawCity ? rawCity[0].toUpperCase() + rawCity.slice(1) : "Unknown";
+        const key = `${cc}|${city}`;
         const index = (counters.get(key) || 0) + 1;
         counters.set(key, index);
-        return { ...node, name: `${prefix}-${label}-${index}` };
+        return { ...node, name: `VPNGate-${cc}-${city}-${String(index).padStart(3, "0")}-OpenVPN-NA-NA` };
     });
 }
 
@@ -5000,12 +5010,10 @@ function escapeRegExpText(text) {
 }
 
 /** WARP 节点名形态：<协议标签>-<序号>（uniqueNodeName 冲突时还会追加 -2 / -3 ...）。 */
-const CHAIN_WARP_NAME_RE = new RegExp(
-    "^(?:" + [PROTOCOL_AWG, PROTOCOL_H2, PROTOCOL_H3].map(escapeRegExpText).join("|") + ")(?:-\\d+)+$"
-);
+const CHAIN_WARP_NAME_RE = /^[A-Z]{2}-[A-Za-z]+-\d{3}-(?:MASQUE|WireGuard)-NA-NA$/;
 
 /** VPN Gate 落地节点名形态：以 -住宅-<n> / -机房-<n> 结尾。 */
-const CHAIN_VPNGATE_NAME_RE = /-(?:住宅|机房)-\d+$/;
+const CHAIN_VPNGATE_NAME_RE = /^VPNGate-[A-Z]{2}-[A-Za-z]+-\d{3}-OpenVPN-NA-NA$/;
 
 /**
  * 解析协议字段：统一小写并限定 socks5 / http / https。
@@ -5159,10 +5167,10 @@ function chainNameShapeConflict(name) {
     if (!text) return "节点名称不能为空";
     if (CHAIN_RESERVED_NAMES.has(text)) return `节点名称与 mihomo 保留名「${text}」冲突`;
     if (text === PROTOCOL_AWG || text === PROTOCOL_H2 || text === PROTOCOL_H3 || CHAIN_WARP_NAME_RE.test(text)) {
-        return "节点名称与 WARP 节点命名规则冲突（不得为 <协议>-<序号> 形态）";
+        return "节点名称与 WARP 节点命名规则冲突（不得为 国家码-城市-序列号-协议-NA-NA 形态）";
     }
     if (CHAIN_VPNGATE_NAME_RE.test(text)) {
-        return "节点名称与 VPN Gate 落地节点命名规则冲突（不得以 -住宅-序号 / -机房-序号 结尾）";
+        return "节点名称与 VPN Gate 落地节点命名规则冲突（不得为 VPNGate-国家码-城市-序列号-OpenVPN-NA-NA 形态）";
     }
     return "";
 }
